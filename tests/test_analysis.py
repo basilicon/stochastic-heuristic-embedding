@@ -36,3 +36,23 @@ def test_tost_and_bootstrap():
     assert tost(small + 0.2, 0.05)["p"] > 0.5        # clearly outside
     lo, hi = bootstrap_ci(np.arange(10.0))
     assert lo < 4.5 < hi
+
+
+def test_outer_no_skill_weights_seeds_equally():
+    from she_bench.analysis import no_skill
+    frame = pd.DataFrame(dict(dataset=["arcene"] * 4, kind=["outer"] * 3 + ["inner"],
+                              seed=[0, 0, 1, 0], prevalence=[0.2, 0.2, 0.4, 0.9]))
+    assert no_skill(frame)["arcene"] == pytest.approx(0.3)
+
+
+def test_lodo_equal_weights_datasets_before_selection():
+    from she_bench.selection import select
+    rows = []
+    for ds, seeds, winner in [("a", 3, "x"), ("b", 1, "y"), ("c", 1, "y"), ("target", 1, "x")]:
+        for seed in range(seeds):
+            for setting in ("x", "y"):
+                rows.append(dict(dataset=ds, kind="outer", seed=seed, dim=2, fold=-1, method="she",
+                                 params=setting, balanced_accuracy=float(setting == winner)))
+    sel = select(pd.DataFrame(rows), which=("lodo", "lodo_equal"))
+    assert sel[sel.dataset == "target"].set_index("selection").params.to_dict() == {
+        "lodo": "x", "lodo_equal": "y"}

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import torch
 
-SAMPLING_MODES = ("uniform", "knn_walk", "knn_tree")
+SAMPLING_MODES = ("uniform", "uniform_sparse", "knn_walk", "knn_tree")
 
 
 @torch.no_grad()
@@ -23,6 +23,21 @@ def sample_uniform(n_points: int, n_sets: int, N: int, gen: torch.Generator, dev
     """(n_sets, N) indices: N distinct points per set, uniformly at random."""
     keys = torch.rand((n_sets, n_points), device=device, generator=gen)
     return keys.topk(N, dim=1).indices
+
+
+def sample_uniform_sparse(n_points: int, n_sets: int, N: int, gen: torch.Generator, device) -> torch.Tensor:
+    """Partial Fisher-Yates without allocating the population. O(n_sets * N**2) work."""
+    if not 0 < N <= n_points:
+        raise ValueError("N must be between 1 and n_points")
+    idx = torch.empty((n_sets, N), dtype=torch.long, device=device)
+    # Draw swap partners for positions i, then undo earlier swaps on later draws.
+    # Later positions cannot equal i, so only the partner -> i substitution is needed.
+    for i in reversed(range(N)):
+        partner = torch.randint(i, n_points, (n_sets, 1), device=device, generator=gen)
+        idx[:, i:i + 1] = partner
+        tail = idx[:, i + 1:]
+        tail.masked_fill_(tail == partner, i)
+    return idx
 
 
 def sample_local(nbrs: torch.Tensor, n_sets: int, N: int, mode: str, gen: torch.Generator,

@@ -11,7 +11,7 @@ import torch.nn as nn
 
 from .encoders import mlp_encoder
 from .heuristics import Heuristic, parse_heuristics
-from .sampling import SAMPLING_MODES, geodesic_distances, knn_graph, sample_local, sample_uniform
+from .sampling import SAMPLING_MODES, geodesic_distances, knn_graph, sample_local, sample_uniform, sample_uniform_sparse
 
 WEIGHTINGS = ("equal", "uncertainty")
 
@@ -72,6 +72,7 @@ class SHE:
                      the previous one; local, chain-like sets);
         "knn_tree" : random tree growth on the kNN graph (each new point is a random neighbor of a
                      random point already in the set; local, compact sets).
+        "uniform_sparse": same distribution as uniform, with work independent of the dataset size.
         Local modes restart from a uniformly random unused point when a walk is stuck.
     knn : neighbors per point for the local sampling graph (built once, in the input space).
     lr_schedule : "constant" or "cosine" (cosine annealing of the learning rate to 0 over training).
@@ -161,6 +162,8 @@ class SHE:
         """Indices of `n_sets` sets of `set_size` distinct rows of X: (n_sets, N)."""
         if self.sampling == "uniform":
             return sample_uniform(X.shape[0], n_sets, self.set_size, gen, X.device)
+        if self.sampling == "uniform_sparse":
+            return sample_uniform_sparse(X.shape[0], n_sets, self.set_size, gen, X.device)
         return sample_local(self.knn_graph_, n_sets, self.set_size, self.sampling, gen)
 
     # -- API ------------------------------------------------------------------------------------
@@ -183,7 +186,7 @@ class SHE:
 
         gen = torch.Generator(device=device)
         gen.manual_seed(self.seed)
-        if self.sampling != "uniform":
+        if self.sampling in ("knn_tree", "knn_walk"):
             self.knn_graph_ = knn_graph(X, self.knn)
         hs = self.heuristics_
         G = None

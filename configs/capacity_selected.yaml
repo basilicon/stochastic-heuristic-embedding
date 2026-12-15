@@ -1,0 +1,20 @@
+# Capacity and training budget for the SHE setting that leave-one-dataset-out selection chooses most
+# often (cosine coherence, N = 3, B = 64; 8 of 10 datasets), so that the sensitivity analyses use the
+# configuration the main results evaluate. Same datasets, seeds, dims and grids as capacity.yaml.
+experiment: capacity_selected
+datasets: [leukemia_golub, GDS4278_mutated_vs_wt, isolet]
+seeds: [0, 1, 2]
+seeds_large: [0, 1, 2]
+dims: [2, 8, 32, 128]
+methods:
+  # Capacity: H x L
+  - name: she
+    params: {heuristic: cosine_coherence, set_size: 3, sets_per_batch: 64}
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  # Budget: points seen during training
+  - name: she
+    params: {heuristic: cosine_coherence, set_size: 3, sets_per_batch: 64}
+    grid: {subsampling: [0.25, 0.5, 1.0], epochs: [50, 200]}     # the default is 800 epochs
+  - name: she
+    params: {heuristic: cosine_coherence, set_size: 3, sets_per_batch: 64}
+    grid: {subsampling: [0.5, 1.0]}

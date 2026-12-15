@@ -30,10 +30,13 @@ from scipy import stats
 from she_bench.analysis import (bootstrap_ci, friedman_nemenyi, holm, label_methods, matrix, selected_scores,
                                 tost, wilcoxon_vs)
 from she import SHE
+from she_bench.config import expand_jobs, load_config
 from she_bench.data import DATASETS
 from she_bench.selection import job_scores, select
 
 warnings.filterwarnings("ignore")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 NAMES = {"she": "SHE", "pmds": "P-MDS", "gpmds": "Geodesic P-MDS", "hpmds": "HP-MDS", "pca": "PCA",
          "random_projection": "Random projection", "untrained": "Untrained encoder", "autoencoder": "Autoencoder",
@@ -154,7 +157,17 @@ def check(cond, msg):
 
 def main_benchmark(R, out, M_):
     df = label_methods(pd.read_csv(os.path.join(R, "revision", "results.csv"), low_memory=False))
-    scores = selected_scores(df)
+    scores = selected_scores(df, selections=(*SEL, "lodo_equal"))
+    equal = matrix(scores, "lodo_equal", DIMS)
+    w = wilcoxon_vs(equal, "she").set_index("method")
+    M_["EqualSkill"] = f3(equal.she.mean())
+    M_["EqualRank"] = ordinal(list(friedman_nemenyi(equal)["mean_rank"].index).index("she") + 1)
+    for name, method in [("Untrained", "untrained"), ("Projection", "random_projection")]:
+        M_["EqualWins" + name] = int(w.loc[method, "wins"])
+        M_["EqualHolm" + name] = fp(w.loc[method, "p_holm"])
+    for name, method in [("Pmds", "pmds"), ("Scarf", "scarf")]:
+        delta = matrix(scores, "lodo", DIMS)
+        M_["Tost" + name + "Two"] = fp(tost((delta.she - delta[method]).values, 0.02)["p"])
     res = {}
     for s in SEL:
         M = matrix(scores, s, DIMS)
@@ -192,17 +205,38 @@ def main_benchmark(R, out, M_):
     sc = scores[(scores.selection == "lodo") & scores.dim.isin(DIMS)]
     per = sc.groupby(["dataset", "method"]).score.mean().unstack()
     ns = sc.groupby("dataset").no_skill.first()
-    cols = ["she", "pmds", "pca", "untrained"]
-    others = [c for c in per.columns if c not in cols + ["raw", "tsne"]]
-    rows = []
-    for ds in sorted(per.index, key=lambda d: DATASETS[d].shape[0]):
-        info = DATASETS[ds]
-        best = per.loc[ds, others].idxmax()
-        cells = bold_best([f3(per.loc[ds, c]) for c in cols + [best]])
-        rows.append([info.label, "AUPRC" if info.metric == "auprc" else "Bal. acc.", f"{ns[ds]:.2f}"] +
-                    cells[:-1] + [f"{cells[-1]} ({NAMES[best]})"])
-    write_rows(os.path.join(out, "tab_per_dataset.tex"), rows,
-               ["Dataset", "Metric", "No skill", "SHE", "P-MDS", "PCA", "Untrained", "Best other"])
+    raw = scores[(scores.method == "raw") & (scores.selection == "lodo")].set_index("dataset")
+    M_["RawSkill"] = f3(raw.skill.mean())
+    M_["ShePrimarySkill"] = f3(L["M"].she.mean())
+    datasets = sorted(per.index, key=lambda d: DATASETS[d].shape[0])
+    assert (raw.score.reindex(datasets) > per.loc[datasets, "she"]).all()
+    rows = [["No skill"] + [f3(ns[d]) for d in datasets],
+            ["Raw features"] + [f3(raw.loc[d, "score"]) for d in datasets]]
+    winners = per[order].idxmax(axis=1)
+    for m in order:
+        rows.append([mark(m)] + [(bold if winners[d] == m else str)(f3(per.loc[d, m])) for d in datasets])
+    write_rows(os.path.join(out, "tab_per_dataset.tex"), rows, ["Method"] + [DATASETS[d].label for d in datasets])
+    M_["MajorityLymphoma"] = f"{100 * df[(df.dataset == 'lymphoma_alizadeh') & (df.kind == 'outer')].majority_accuracy.mean():.1f}"
+    M_["NCompleted"] = f"{df.job_id.nunique():,}".replace(",", "{,}")
+    M_["NOuter"] = f"{df[df.kind == 'outer'].job_id.nunique():,}".replace(",", "{,}")
+    M_["NInner"] = f"{df[df.kind == 'inner'].job_id.nunique():,}".replace(",", "{,}")
+    # Scheduled jobs from the config; every missing job must be an Isomap fit (the text says so).
+    scheduled = expand_jobs(load_config(os.path.join(ROOT, "configs", "revision.yaml")))
+    missing = [j for j in scheduled if j["id"] not in set(df.job_id)]
+    assert {j["method"] for j in missing} <= {"isomap"}
+    M_["NScheduled"] = f"{len(scheduled):,}".replace(",", "{,}")
+    M_["NMissingIsomap"] = len(missing)
+    M_["NRawOuter"] = df[df.method == "raw"].job_id.nunique()
+    M_["NemenyiCD"] = f"{L['fr']['cd']:.1f}"
+    # Hold evaluation fixed, vary both the selection dimensions and source weights.
+    limited = selected_scores(df[(df.kind == "outer") & df.dim.isin(DIMS)], selections=("lodo", "lodo_equal"))
+    for rule, prefix in (("lodo", "Common"), ("lodo_equal", "CommonEqual")):
+        mat = matrix(limited, rule, DIMS)
+        tests = wilcoxon_vs(mat, "she").set_index("method").loc[["untrained", "random_projection"]]
+        assert len(mat.columns) == len(order) and tests.wins.nunique() == tests.p_holm.nunique() == 1
+        M_[prefix + "Skill"] = f3(mat.she.mean())
+        M_[prefix + "Wins"] = int(tests.wins.iloc[0])
+        M_[prefix + "Holm"] = fp(tests.p_holm.iloc[0])
     # Macros
     she_rank = {s: list(res[s]["fr"]["mean_rank"].index).index("she") + 1 for s in SEL}
     for s in SEL:
@@ -379,16 +413,18 @@ def she_breakdown(df, out, M_):
     ns = js.dataset.map(lambda d: js.loc[js.dataset == d, "prevalence"].mean()
                         if DATASETS[d].metric == "auprc" else js.loc[js.dataset == d, "chance_balanced_accuracy"].mean())
     js["skill"] = (js.score - ns) / (1 - ns)
-    per = js.groupby(["param_heuristic", "dataset", "params"]).skill.mean().reset_index()
-    h = per.groupby(["param_heuristic", "dataset"]).skill.median().unstack()
+    # Compare settings within a common dataset/seed/dimension cell before averaging.
+    cells = js.groupby(["param_heuristic", "dataset", "seed", "dim"]).skill.agg(["median", "max", "size"])
+    means = cells.groupby(level=[0, 1]).mean().groupby(level=0).mean()
     rows = []
-    for name in h.mean(axis=1).sort_values(ascending=False).index:
-        best = per[per.param_heuristic == name].groupby("dataset").skill.max()
-        rows.append([HEUR.get(name, name), f"{h.loc[name].mean():.3f}", f"{best.mean():.3f}",
-                     int(per[per.param_heuristic == name].params.nunique())])
-    write_rows(os.path.join(out, "tab_she_heuristics.tex"), rows,
-               ["Heuristic", "Median setting", "Best setting (oracle)", "Settings"])
-    grid = js[js.param_heuristic != "pairwise"].groupby(["param_sets_per_batch", "param_set_size"]).skill.mean().unstack()
+    for name, r in means.sort_values("median", ascending=False).iterrows():
+        counts = cells.loc[name].groupby("dim")["size"].first()
+        rows.append([HEUR[name], f3(r["median"]), f3(r["max"]), "/".join(str(counts[d]) for d in DIMS)])
+    write_rows(os.path.join(out, "tab_she_heuristics.tex"), rows, ["Heuristic", "Median", "Oracle", "Settings by $U$"])
+    # Keep the same four heuristics in every B,N cell, and weight datasets equally.
+    subset = js[~js.param_heuristic.isin(["pairwise", "log_volume"])]
+    grid = (subset.groupby(["param_sets_per_batch", "param_set_size", "dataset"]).skill.mean()
+            .groupby(level=[0, 1]).mean().unstack())
     fig, ax = plt.subplots(figsize=(3.0, 2.2))
     im = ax.imshow(grid.values, cmap="Blues", aspect="auto", origin="lower")
     ax.set_xticks(range(grid.shape[1])); ax.set_xticklabels(grid.columns.astype(int))
@@ -442,9 +478,9 @@ def search_cost(df, out, M_):
     M_["SheNSettings"] = int(tab.loc["she", "settings"])
     M_["SheSearchHours"] = f"{tab.loc['she', 'hours']:.1f}"
     M_["SheSearchShare"] = f"{100 * tab.loc['she', 'hours'] / tab.hours.sum():.0f}"
-    prep = jobs.groupby("dataset")[["load_sec", "split_scale_sec"]].median()
-    M_["PrepSplitMax"] = f"{prep.split_scale_sec.max():.2f}"
-    M_["PrepLoadMax"] = f"{prep.load_sec.max():.1f}"
+    prep = jobs.load_sec + jobs.split_scale_sec
+    M_["PrepSplitMax"] = f"{prep.groupby(jobs.dataset).median().max():.2f}"
+    M_["PrepObservedMax"] = f"{prep.max():.2f}"
 
 
 def structure(R, out, M_):
@@ -453,6 +489,20 @@ def structure(R, out, M_):
     P = _lodo_choice(J, "score")
     S = J[[P.get((m, d)) == p for m, d, p in zip(J.method, J.dataset, J.params)] & J.dim.isin(DIMS)]
     cols = ["trustworthiness@10", "continuity@10", "knn_overlap@10", "distance_spearman", "stress"]
+    two = S[S.dim == 2].groupby(["method", "dataset"])[cols + ["score"]].mean()
+    ns = J.groupby(["dataset", "seed"]).agg({"prevalence": "mean", "chance_balanced_accuracy": "mean"})
+    chance = ns.prevalence.fillna(ns.chance_balanced_accuracy).groupby(level=0).mean()
+    ref = two.index.get_level_values("dataset").map(chance)
+    two["skill"] = (two.score - ref) / (1 - ref)
+    metrics = ["skill", "trustworthiness@10", "distance_spearman"]
+    avg = two.groupby(level=0)[metrics].mean().sort_values("skill", ascending=False)
+    write_rows(os.path.join(out, "tab_two.tex"), [[mark(m)] + [f3(x) for x in row] for m, row in avg.iterrows()],
+               ["Method", "Skill", "Trust.", "Dist. Spearman"])
+    for method, label in (("tsne", "Tsne"), ("she", "She")):
+        for col, metric in zip(metrics, ["Skill", "Trust", "Order"]):
+            M_[label + "Two" + metric] = f3(avg.loc[method, col])
+    S = S[S.method != "tsne"]
+    assert S.groupby(["method", "dataset"]).dim.nunique().eq(len(DIMS)).all()
     per = S.groupby(["method", "dataset"])[cols + ["collapse_effective_rank"]].mean()
     tab = per.groupby("method").mean()
     # Collapse diagnostic: effective rank (Roy & Vetterli) of the training embedding, relative to U
@@ -499,9 +549,9 @@ def distance_order(J, D, M_):
     # Mechanism: median over settings per dataset (no selection), per SHE heuristic and for P-MDS
     S = J[J.dim.isin(DIMS)]
     she = S[S.method == "she"].assign(heur=lambda x: x.params.map(lambda p: json.loads(p)["heuristic"]))
-    med = (she.groupby(["heur", "dataset", "params"]).distance_spearman.mean()
-           .groupby(["heur", "dataset"]).median().unstack(0))
-    pm = S[S.method == "pmds"].groupby(["dataset", "params"]).distance_spearman.mean().groupby("dataset").median()
+    med = (she.groupby(["heur", "dataset", "seed", "dim"]).distance_spearman.median()
+           .groupby(level=[0, 1]).mean().unstack(0))
+    pm = S[S.method == "pmds"].groupby("dataset").distance_spearman.mean()
     diff = med.sub(pm, axis=0)
     p = [stats.wilcoxon(diff[h]).pvalue for h in diff.columns]
     ph = dict(zip(diff.columns, holm(p)))
@@ -519,7 +569,7 @@ def distance_order(J, D, M_):
 def synthetic(R, out, M_):
     J = _jobs(os.path.join(R, "synthetic", "results.csv"))
     J["struct"] = J.geodesic_spearman.fillna(J["manifold_trustworthiness@10"])
-    J = J.dropna(subset=["struct"])
+    J = J[J.dim == 2].dropna(subset=["struct"])
     P = _lodo_choice(J, "struct")
     T = J[[P.get((m, d)) == p for m, d, p in zip(J.method, J.dataset, J.params)]].groupby(["dataset", "method"]).struct.mean().unstack()
     short = {"swiss_roll": "Roll", "swiss_roll_hole": "Roll+hole", "s_curve": "S-curve", "sphere": "Sphere",
@@ -543,13 +593,25 @@ def scale_invariance(R, out, M_):
     J = _jobs(os.path.join(R, "scale_invariance", "results.csv"))
     J["base"] = J.dataset.str.split("@").str[0]
     J["variant"] = J.dataset.str.split("@").str[1].fillna("original")
-    g = J.groupby(["method", "base", "variant", "dim"]).score.median().unstack("variant")
-    glob = (g[["x0.01", "x100"]].sub(g["original"], axis=0)).abs().groupby("method").mean().mean(axis=1)
-    aniso = (g[["aniso0", "aniso1"]].sub(g["original"], axis=0)).abs().groupby("method").mean().mean(axis=1)
-    rows = [[mark(m), f"{g['original'].groupby('method').mean()[m]:.3f}", f"{glob[m]:.3f}", f"{aniso[m]:.3f}"]
+    # The same reference and paired settings are used before and after rescaling.
+    ref = J.groupby(["base", "seed"])[["prevalence", "chance_balanced_accuracy"]].mean()
+    ns = ref.prevalence.fillna(ref.chance_balanced_accuracy).groupby(level=0).mean()
+    chance = J.base.map(ns)
+    J["skill"] = (J.score - chance) / (1 - chance)
+    paired = J.groupby(["method", "base", "dim", "seed", "params", "variant"]).skill.mean().unstack().dropna()
+    # Median absolute paired change over configurations, then average over seeds, dims and datasets.
+    changes = paired.sub(paired.original, axis=0).abs()
+    changes["original"] = paired.original
+    g = changes.groupby(level=[0, 1, 2, 3]).median().groupby(level=[0, 1, 2]).mean()
+    mean = g.groupby(level=[0, 1]).mean().groupby(level=0).mean()
+    glob = mean[["x0.01", "x100"]].mean(axis=1)
+    aniso = mean[["aniso0", "aniso1"]].mean(axis=1)
+    M_["ScalePca"] = f"{glob['pca']:.5f}"
+    M_["ScaleRP"] = f"{glob['random_projection']:.5f}"
+    rows = [[mark(m), f"{mean.loc[m, 'original']:.3f}", f"{glob[m]:.3f}", f"{aniso[m]:.3f}"]
             for m in glob.sort_values().index]
     write_rows(os.path.join(out, "tab_scale.tex"), rows,
-               ["Method", "Score (original)", "$|\\Delta|$ global ($\\times0.01$, $\\times100$)", "$|\\Delta|$ per-feature"])
+               ["Method", "Skill (original)", "$|\\Delta|$ global ($\\times0.01$, $\\times100$)", "$|\\Delta|$ per-feature"])
     # Benchmark methods that were not run in this experiment (named in the table caption)
     bench = label_methods(pd.read_csv(os.path.join(R, "revision", "results.csv"), usecols=["method", "param_geo_graph"], low_memory=False))
     missing = sorted(set(bench.method) - set(J.method) - {"raw"}, key=lambda m: NAMES.get(m, m))
@@ -578,13 +640,33 @@ def scale_invariance(R, out, M_):
         M_[f"Scale{n}Global"] = f"{glob[m]:.3f}"
 
 
+# The SHE setting used as "SHE" in the capacity, budget and runtime analyses: the one leave-one-dataset-out
+# selection chooses most often (checked against the selection in check_selected_reference).
+REF_SHE = dict(heuristic="cosine_coherence", set_size=3, sets_per_batch=64)
+REF_SHE_LABEL = "SHE (selected)"
+
+
+def check_selected_reference(M_):
+    check((M_.items["SelLodoHeur"], M_.items["SelLodoN"], M_.items["SelLodoB"]) == (low(HEUR[REF_SHE["heuristic"]]), REF_SHE["set_size"], REF_SHE["sets_per_batch"]),
+          "Sec. V-G/V-H, Appendix: the reference SHE setting is the one LODO selection chooses most often")
+    M_["SelRefN"], M_["SelRefB"], M_["SelRefHeur"] = REF_SHE["set_size"], REF_SHE["sets_per_batch"], low(HEUR[REF_SHE["heuristic"]])
+
+
+def _is_sel(J):
+    return ((J.method == "she") & (J.param_heuristic == REF_SHE["heuristic"]) & (J.param_set_size == REF_SHE["set_size"])
+            & (J.param_sets_per_batch == REF_SHE["sets_per_batch"]))
+
+
 def capacity(R, out, M_):
-    J = _jobs(os.path.join(R, "capacity", "results.csv"))
+    check_selected_reference(M_)
+    J = pd.concat([_jobs(os.path.join(R, "capacity", "results.csv")),
+                   _jobs(os.path.join(R, "capacity_selected", "results.csv"))], ignore_index=True)
+    J = J[(J.method != "she") | _is_sel(J)]                     # SHE = the selected setting throughout
     J["H"] = J.param_hidden_dim.fillna(128).astype(int)
     J["L"] = J.param_num_layers.fillna(1).astype(int)
     J["E"] = J.param_epochs.fillna(800).astype(int)
     J["g"] = J.param_subsampling.fillna(0.25)
-    J["m"] = np.where(J.method == "she", "SHE (" + J.param_heuristic.map(HEUR).fillna("") + ")", J.method.map(NAMES))
+    J["m"] = np.where(J.method == "she", REF_SHE_LABEL, J.method.map(NAMES))
     cap = J[(J.E == 800) & (J.g == 0.25)].groupby(["dataset", "m", "L", "H"]).score.mean().unstack(["L", "H"])
     rows = []
     for ds, block in cap.groupby(level="dataset", sort=False):       # highest score per column within a dataset
@@ -601,19 +683,22 @@ def capacity(R, out, M_):
     M_["CapIsoletAeGain"] = f"{gain.loc['isolet'][['Autoencoder', 'TopoAE']].max():.2f}"     # "up to about"
     small = rng.loc[["leukemia_golub", "GDS4278_mutated_vs_wt"]]
     M_["CapSmallRangeLow"], M_["CapSmallRangeHigh"] = f"{small.min():.2f}", f"{small.max():.2f}"
-    she = J[J.param_heuristic == "greedy_path"]
+    she = J[J.method == "she"]
     b = she[(she.H == 128) & (she.L == 1)].groupby(["dataset", "E", "g"]).score.mean().unstack(["E", "g"])
     rows = [[DATASETS[ds].label] + [f3(v) for v in r.values] for ds, r in b.iterrows()]
     write_rows(os.path.join(out, "tab_budget.tex"), rows,
                ["Dataset"] + [f"$E{e},\\gamma{g:g}$" for e, g in b.columns])
-    # The same Isolet scores ordered by the points drawn per training point, E * gamma, with the batches drawn
+    # Order by nominal exposure and report realized draws and optimizer steps.
     n_train = DATASETS["isolet"].shape[0] // 2
     rows = []
     for (e, g), v in sorted(b.loc["isolet"].items(), key=lambda kv: (kv[0][0] * kv[0][1], kv[0][0])):
-        k = SHE(heuristic="greedy_path", set_size=5, sets_per_batch=16, epochs=int(e), subsampling=float(g)).schedule(n_train)
-        rows.append([f"{e * g:g}", str(int(e)), f"{g:g}", f"{int(e) * k['batches_per_epoch']:,}".replace(",", "{,}"), f3(v)])
+        k = SHE(**REF_SHE, epochs=int(e), subsampling=float(g)).schedule(n_train)
+        steps = k["total_steps"]
+        draws = steps * k["batches_per_step"] * REF_SHE["set_size"] * REF_SHE["sets_per_batch"]
+        rows.append([f"{e * g:g}", str(int(e)), f"{g:g}", f"{steps:,}".replace(",", "{,}"),
+                     f"{draws / n_train:.1f}", f3(v)])
     write_rows(os.path.join(out, "tab_budget_exposure.tex"), rows,
-               ["$E \\cdot \\gamma$", "$E$", "$\\gamma$", "Batches $S$", "Score"])
+               ["$E \\cdot \\gamma$", "$E$", "$\\gamma$", "Steps", "Draws/point", "Score"])
     iso = b.loc["isolet"]
     M_["BudgetGammaOneGain"] = f"{iso[(800, 1.0)] - iso[(800, 0.25)]:.3f}"
     M_["BudgetSameExposureMaxDiff"] = f"{max(abs(iso[(50, 1.0)] - iso[(200, 0.25)]), abs(iso[(200, 1.0)] - iso[(800, 0.25)])):.3f}"
@@ -656,9 +741,25 @@ def _gmean(logs):
     return np.exp(logs.mean(axis=1))
 
 
+def selected_times(R, mst_ref):
+    """
+    Fit times of the selected SHE setting (configs/timing_selected.yaml) at gamma = 0.25 and 1, per dataset, on the
+    scale of the main timing run: that run's node was not the same physical machine, so each time is taken
+    relative to the MST-length anchor timed alongside it and multiplied by MST length's time in the main run.
+    Returns ({gamma: times}, anchor ratio per dataset).
+    """
+    d = pd.read_csv(os.path.join(R, "timing_selected", "results.csv"), low_memory=False)
+    g = d.param_subsampling.fillna(0.25)
+    anchor_t = d[d.param_heuristic == "mst_length"].groupby("dataset").fit_sec.mean()
+    sel = d[(d.param_heuristic == REF_SHE["heuristic"]) & (d.param_set_size == REF_SHE["set_size"])
+            & (d.param_sets_per_batch == REF_SHE["sets_per_batch"])]
+    out = {gam: sel[g.loc[sel.index] == gam].groupby("dataset").fit_sec.mean() / anchor_t * mst_ref for gam in (0.25, 1.0)}
+    return out, anchor_t / mst_ref
+
+
 def timing(R, out, M_):
     """
-    Fit times relative to SHE (MST length), summarized by the geometric mean of the per-dataset ratios. Unlike
+    Fit times relative to SHE (the selected setting), summarized by the geometric mean of the per-dataset ratios. Unlike
     the ratio of mean times (dominated by the large datasets) and the arithmetic mean of ratios (biased upward,
     since 3x slower adds 2 and 3x faster subtracts 0.67), it is symmetric. Because the ratios grow with dataset
     size for most methods, it is reported separately on the small and the large datasets, together with each
@@ -666,18 +767,34 @@ def timing(R, out, M_):
     """
     d = label_methods(pd.read_csv(os.path.join(R, "timing", "results.csv"), low_memory=False))
     d["m"] = np.where(d.method == "she", "she/" + d.param_heuristic.fillna(""), d.method)
-    tt = d.groupby(["m", "dataset"]).fit_sec.mean().unstack()          # mean over latent sizes and repeats
+    secs = lambda v: sig2(v) if v < 0.1 else (f"{v:.2f}" if v < 10 else f"{v:.1f}")
+    # Direct, unscaled measurements at the single dimension available for every timed method.
+    direct = d[(d.dim == 2) & (d.method != "she")].copy()
+    later = pd.read_csv(os.path.join(R, "timing_selected", "results.csv"), low_memory=False)
+    sel = later[(later.dim == 2) & (later.param_heuristic == REF_SHE["heuristic"]) & (later.param_subsampling == .25)]
+    paired = pd.concat([direct, sel], ignore_index=True)
+    assert paired.groupby("method").dataset.nunique().eq(10).all()
+    paired["combined"] = paired.fit_sec + paired.transform_sec
+    paired["large"] = _size_split(paired.dataset)
+    gm = np.exp(np.log(paired[["fit_sec", "combined"]]).groupby([paired.method, paired.large]).mean()).unstack()
+    rows = [[mark(m)] + [secs(gm.loc[m, (metric, large)]) for large in [False, True]
+                         for metric in ["fit_sec", "combined"]] for m in gm.index]
+    write_rows(os.path.join(out, "tab_timing_two.tex"), rows, ["Method", "Fit", "Both", "Fit", "Both"])
+    tt = d.groupby(["m", "dataset"]).fit_sec.mean().unstack()
+    sel_t, anchor = selected_times(R, tt.loc["she/mst_length"])
+    tt.loc["she/selected"] = sel_t[0.25]
+    M_["TimeSelAnchorRatio"] = f"{np.exp(np.log(anchor).mean()):.2f}"
+    check(0.85 < np.exp(np.log(anchor).mean()) < 1.15, "Table X caption: the anchor run is within 15% of the timing run")
     large = _size_split(tt.columns)
     size = np.array([DATASETS[c].shape[0] for c in tt.columns])
     logt = np.log(tt)
-    lr = logt.sub(logt.loc["she/mst_length"], axis=1)
+    lr = logt.sub(logt.loc["she/selected"], axis=1)
     x_all, x_small, x_large = _gmean(lr), _gmean(lr.loc[:, ~large]), _gmean(lr.loc[:, large])
     t_small, t_large = _gmean(logt.loc[:, ~large]), _gmean(logt.loc[:, large])
     expo = pd.Series({m: np.polyfit(np.log(size), logt.loc[m].values, 1)[0] for m in tt.index})
-    secs = lambda v: sig2(v) if v < 0.1 else (f"{v:.2f}" if v < 10 else f"{v:.1f}")
     rows = []
     for m in x_large.sort_values().index:
-        name = ("SHE (" + HEUR.get(m.split("/")[1], m) + ")") if m.startswith("she/") else NAMES.get(m, m)
+        name = (REF_SHE_LABEL if m == "she/selected" else "SHE (" + HEUR.get(m.split("/")[1], m) + ")") if m.startswith("she/") else NAMES.get(m, m)
         rows.append([f"\\textbf{{{name}}}" if m.startswith("she/") else name, secs(t_small[m]), secs(t_large[m]),
                      sig2(x_all[m]), sig2(x_small[m]), sig2(x_large[m]), f"{expo[m]:.2f}"])
     write_rows(os.path.join(out, "tab_timing.tex"), rows,
@@ -689,8 +806,10 @@ def timing(R, out, M_):
         M_[f"Time{n}Small"] = sig2(x_small[m])
         M_[f"Time{n}Large"] = sig2(x_large[m])
         M_[f"Time{n}Exp"] = f"{expo[m]:.2f}"
-    M_["TimeSheSmall"], M_["TimeSheLarge"] = f"{t_small['she/mst_length']:.1f}", f"{t_large['she/mst_length']:.1f}"
-    M_["TimeSheExp"] = f"{expo['she/mst_length']:.2f}"
+    M_["TimeSheSmall"], M_["TimeSheLarge"] = f"{t_small['she/selected']:.1f}", f"{t_large['she/selected']:.1f}"
+    M_["TimeSheExp"] = f"{expo['she/selected']:.2f}"
+    heur = [i for i in tt.index if i.startswith("she/") and i != "she/selected"]
+    M_["TimeSheSlowestRatio"] = sig2(x_all[heur].max())
     M_["TimeNSmall"], M_["TimeNLarge"] = word(int((~large).sum())), word(int(large.sum()))
     M_["TimeSmallMaxM"], M_["TimeLargeMinM"] = thousands(size[~large].max()), thousands(size[large].min())
     # Neural methods whose slowdown grows with size (all but the two with large fixed costs)
@@ -698,21 +817,16 @@ def timing(R, out, M_):
     M_["TimeNeuralExpMin"], M_["TimeNeuralExpMax"] = f"{expo[growing].min():.2f}", f"{expo[growing].max():.2f}"
     M_["TimeNeuralLargeMin"] = sig2(x_large[growing].min())
     M_["TimeNeuralLargeMax"] = sig2(x_large[growing].max())
-    she_times = tt.loc[[i for i in tt.index if i.startswith("she/")]].mean(axis=1).sort_values()
-    check(set(she_times.index[-2:]) >= {"she/mst_length"},
-          "Sec. V-H: the timing reference (MST length) is one of the two slowest SHE heuristics")
-    check(she_times["she/cosine_coherence"] < she_times["she/mst_length"],
-          "Sec. V-H: cosine coherence, the setting selected most often, fits faster than MST length")
     neural = growing + ["ptsne", "parametric_umap"]
     check((x_large[neural] > 1).all() and (x_all[neural] > 1).all(),
           "Abstract, V-H: on the large datasets and overall, SHE is the fastest neural method at its default budget")
-    check((x_small[["autoencoder", "pmds"]] < 1).all() and (x_small[["vae", "scarf", "hpmds", "topoae", "ptsne", "parametric_umap"]] > 1).all(),
-          "Sec. V-H: on the small datasets only the autoencoder and P-MDS are faster than SHE")
-    check((x_small[["umap", "tsne", "trimap"]] < 1).all() and (x_large[["umap", "tsne"]] > 1).all(),
-          "Sec. V-H: UMAP and t-SNE are faster than SHE on the small datasets and slower on the large ones")
+    check((x_small[["autoencoder", "pmds"]].between(1, 1.5)).all() and (x_small[["vae", "scarf", "hpmds", "topoae", "ptsne", "parametric_umap"]] > 1.5).all(),
+          "Sec. V-H: on the small datasets the autoencoder and P-MDS take about as long as SHE, the others longer")
+    check((x_small[["umap", "tsne", "trimap"]] < 1).all() and (x_large[["umap", "tsne", "trimap"]] > 1).all(),
+          "Sec. V-H: UMAP, t-SNE and TriMap are faster than SHE on the small datasets and slower on the large ones")
     check((x_large[["phate", "pca"]] < 1).all() and (x_small[["phate", "pca"]] < 1).all(),
           "Sec. V-H: PHATE and PCA are faster than SHE on all sizes")
-    check(expo[growing + ["umap", "tsne", "trimap"]].min() > 2 * expo["she/mst_length"],
+    check(expo[growing + ["umap", "tsne", "trimap"]].min() > 2 * expo["she/selected"],
           "Sec. V-H: the growing methods' exponents are more than twice SHE's")
     check(max(expo["ptsne"], expo["parametric_umap"]) < expo[growing].min(),
           "Sec. V-H: parametric t-SNE and parametric UMAP scale more flatly than the other neural methods")
@@ -721,8 +835,7 @@ def timing(R, out, M_):
           "Sec. V-H: on the small datasets the VAE..TopoAE range spans SCARF and HP-MDS")
     check((lr.loc[["ptsne", "parametric_umap"]] > 0).all().all(),
           "Sec. V-H: parametric t-SNE and parametric UMAP are slower than SHE on every dataset")
-    check(0.8 < x_large["trimap"] < 1.25, "Sec. V-H: TriMap is about as fast as SHE on the large datasets")
-    check(expo["she/mst_length"] < expo[neural].min(), "Sec. V-H: SHE's fit time grows most slowly among neural methods")
+    check(expo["she/selected"] < expo[neural].min(), "Sec. V-H: SHE's fit time grows most slowly among neural methods")
     M_["TimingGpu"] = tex(d.gpu.dropna().iloc[0])
     timing_figure(tt, size, os.path.join(out, "fig_timing.pdf"))
 
@@ -742,15 +855,15 @@ def timing_matched(R, out, M_):
     base = label_methods(pd.read_csv(os.path.join(R, "timing", "results.csv"), low_memory=False))
     new = label_methods(pd.read_csv(path, low_memory=False))
     sub = new.param_subsampling.fillna(0.25) == 1.0
-    she_ref = (base.method == "she") & (base.param_heuristic == "mst_length")
     neural = ["autoencoder", "vae", "ptsne", "topoae", "scarf", "pmds", "hpmds"]
-    t = {200: {"she": base[she_ref].groupby("dataset").fit_sec.mean()},
-         800: {"she": new[(new.method == "she") & sub & (new.param_heuristic == "mst_length")].groupby("dataset").fit_sec.mean()}}
+    mst = base[(base.method == "she") & (base.param_heuristic == "mst_length")].groupby("dataset").fit_sec.mean()
+    sel_t, _ = selected_times(R, mst)
+    t = {200: {"she": sel_t[0.25]}, 800: {"she": sel_t[1.0]}}
     for m in neural:
         t[200][m] = new[new.method == m].groupby("dataset").fit_sec.mean()
         t[800][m] = base[base.method == m].groupby("dataset").fit_sec.mean()
     anchor = new[(new.method == "she") & ~sub].groupby("dataset").fit_sec.mean()
-    M_["TimeMatchedAnchorRatio"] = f"{anchor.mean() / t[200]['she'].mean():.2f}"     # ~1 if nodes match
+    M_["TimeMatchedAnchorRatio"] = f"{anchor.mean() / mst.mean():.2f}"                # ~1 if nodes match
     T = {e: np.log(pd.DataFrame(t[e]).T) for e in (200, 800)}                         # methods x datasets, logs
     large = {e: _size_split(T[e].columns) for e in T}
     def gm(e, m, part):
@@ -777,6 +890,9 @@ def timing_matched(R, out, M_):
     M_["TimeMatchedSheGammaSmall"] = sig2(np.exp(g[~large[800]].mean()))
     M_["TimeMatchedSheGammaLarge"] = sig2(np.exp(g[large[800]].mean()))
     M_["TimeMatchedSheGammaIsolet"] = sig2(np.exp(g["isolet"]))
+    small = [ds for ds in T[800].columns if not _size_split(pd.Index([ds]))[0]]
+    one = sum(SHE(**REF_SHE, subsampling=1.0).schedule(DATASETS[ds].shape[0] // 2)["batches_per_epoch"] == 1 for ds in small)
+    M_["SheGammaOneSingleBatch"] = "all" if one == len(small) else f"{word(one)} of the"
 
 
 def timing_figure(tt, size, path):
@@ -784,7 +900,7 @@ def timing_figure(tt, size, path):
     Fit time against the number of samples M (log-log): per-dataset times as faint points and each method's
     fitted power law (the exponent b of Table X) as a line, SHE highlighted. Labels are spread apart vertically.
     """
-    show = ["she/mst_length", "pmds", "autoencoder", "topoae", "parametric_umap", "umap", "tsne", "pca"]
+    show = ["she/selected", "pmds", "autoencoder", "topoae", "parametric_umap", "umap", "tsne", "pca"]
     lx = np.log10(size)
     grid = np.linspace(lx.min(), lx.max(), 50)
     fig, ax = plt.subplots(figsize=(3.5, 2.0))
@@ -825,7 +941,7 @@ def datasets_table(out, M_):
         cc = [thousands(c) for c in d.class_counts]
         rows.append([d.label, thousands(d.shape[0]), thousands(d.shape[1]), len(cc),
                      "/".join(cc) if len(cc) <= 3 else f"{cc[0]}--{cc[-1]}",
-                     "AUPRC" if d.metric == "auprc" else "Bal. acc."])
+                     "AP" if d.metric == "auprc" else "Bal. acc."])
     write_rows(os.path.join(out, "tab_datasets.tex"), rows, ["Dataset", "$M$", "$D$", "$C$", "Class sizes", "Primary metric"])
 
 
@@ -833,7 +949,7 @@ def redundancy(out, M_, n_sets=2000):
     """
     How much information beyond distance do the heuristics carry? Spearman |rho| between each heuristic and
     the set's mean pairwise distance over random sets of training points (outer training half, seed 0), and the
-    N = 2 diagnostic: at N = 2 four heuristics reduce to the pair distance and cosine coherence to a constant.
+    N = 2 diagnostic: at N = 2 four heuristics preserve the ordering of pair distance and cosine coherence to a constant.
     """
     import torch
     from scipy.stats import spearmanr

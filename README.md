@@ -38,7 +38,8 @@ model.history_                           # loss and gradient norm during trainin
 Invalid combinations raise `InvalidConfiguration` instead of training on noise. `epochs=0` returns the untrained encoder, which is useful as a control.
 
 **Options:**
-- `sampling="uniform"` (default) draws sets uniformly, so they capture *global* geometry.
+- `sampling="uniform"` (default) uses the benchmark random-key sampler. It generates a key for every training row in each set.
+- `sampling="uniform_sparse"` uses partial Fisher-Yates sampling with O(B N^2) work and O(B N) storage. It samples the same distribution but changes the seeded draws. The paper reports the original sampler.
 - `"knn_walk"` and `"knn_tree"` grow each set along the training kNN graph (`knn` neighbors), as a random walk or a random tree. This is **local SHE**.
 - `lr_schedule="cosine"` anneals the learning rate to 0 over training.
 
@@ -59,6 +60,8 @@ she-bench collect configs/smoke.yaml                 # -> <results>/smoke/result
 
 ```python
 from she_bench.selection import select   # nested, leave-one-dataset-out, median (and oracle) selection
+# Compare pooling source seed/dimension ranks with giving each source dataset equal weight.
+# select(df, which=("lodo", "lodo_equal"))
 ```
 
 **Methods:**
@@ -84,19 +87,21 @@ Classifiers are tuned on small grids by cross-validation on the training embeddi
 |---|---|---|
 | `smoke` | pipeline check | 44 |
 | `pilot_controls` | SHE vs untrained encoder, random projection, PCA, P-MDS (3 datasets); training budget and LR schedule | 4,312 |
-| `revision` | main benchmark: 10 datasets, all methods, tuning grids, nested selection | 60,900 |
-| `synthetic` | 9 synthetic manifolds, ground-truth geometry | 5,991 |
-| `scale_invariance` | global and per-feature input rescaling without standardization | 2,030 |
+| `revision` | main benchmark: 10 datasets, all methods, tuning grids, nested selection | 62,007 scheduled, 61,934 collected |
+| `synthetic` | 9 synthetic manifolds, ground-truth geometry | 6,135 |
+| `scale_invariance` | global and per-feature input rescaling without standardization | 2,450 scheduled, 2,420 collected |
 | `capacity` | encoder width and depth; training budget | 1,860 |
-| `timing` | runtimes: warm-up, median of 3, one node type | 428 |
-| `timing_matched` | runtimes at matched training budgets | |
+| `timing` | runtimes: warm-up, median of 3, one node type | 428 scheduled, 422 collected |
+| `timing_matched` | runtimes at matched training budgets | 308 |
 | `revision_classes`, `synthetic_classes` | one heuristic per class, paired with `revision` and `synthetic` | |
 | `ablation_sampling` | SHE with uniform vs local (kNN walk / tree) sets | 5,115 |
 | `local_smoke` | local SHE vs uniform SHE vs controls (one GPU) | 390 |
 
 **Clusters:** jobs are independent, so any scheduler can run them: `she-bench run <config> --chunk-file <file> --task <i>` runs one line of a chunk file (for example one SLURM array task), and `she-bench collect` gathers the JSON files into one CSV.
 
-**Paper tables and numbers:** `python scripts/make_paper_assets.py --results <results root> --out <folder>` regenerates every table, figure and number in the paper from the collected results.
+**Paper tables and numbers:** `python scripts/make_paper_assets.py --results <results root> --out <folder>` regenerates the benchmark tables, figures and macro values using the collected results and original data. Include capacity_selected (480 fits) and timing_selected (66 fits) for the selected setting. The archived main run lacks 73 Isomap fits. The raw-feature reference is outside the embedding ranks.
+
+**Diagnostics:** Run python scripts/b2_diagnostic.py for the gradient comparison at B = 2, 4 and 16 with N = 3. It checks the correlation identity on every batch. The separate scripts/n2_diagnostic.py experiment studies two-point coherence at B = 16. Neither diagnostic changes the benchmark grid.
 
 ## Repository
 

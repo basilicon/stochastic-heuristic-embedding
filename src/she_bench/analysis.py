@@ -46,9 +46,10 @@ def label_methods(df: pd.DataFrame) -> pd.DataFrame:
 def no_skill(df: pd.DataFrame) -> pd.Series:
     """No-skill level of each dataset's primary metric (prevalence or 1/K), averaged over seeds."""
     out = {}
-    for d, g in df.groupby("dataset"):
-        m = primary_metric(df, d)
-        out[d] = float(g["prevalence"].mean() if m == "auprc" else g["chance_balanced_accuracy"].mean())
+    for d, g in df[df.kind == "outer"].groupby("dataset"):
+        m = primary_metric(g, d)
+        col = "prevalence" if m == "auprc" else "chance_balanced_accuracy"
+        out[d] = float(g.groupby("seed")[col].mean().mean())
     return pd.Series(out, name="no_skill")
 
 

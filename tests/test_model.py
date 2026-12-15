@@ -20,6 +20,21 @@ def test_standardize():
     assert z.mean().abs() < 1e-6 and (z.std(unbiased=False) - 1).abs() < 1e-6
 
 
+@pytest.mark.parametrize("b", [2, 4, 16])
+def test_batch_correlation_identity_and_gradient(b):
+    gen = torch.Generator().manual_seed(7)
+    x, y = torch.randn(2, b, dtype=torch.float64, generator=gen)
+    y.requires_grad_()
+    loss = (standardize(y) - standardize(x)).square().mean()
+    expected = 2 * (1 - torch.corrcoef(torch.stack([x, y]))[0, 1])
+    torch.testing.assert_close(loss, expected, atol=1e-12, rtol=1e-12)
+    grad = torch.autograd.grad(loss, y)[0].norm().item()
+    if b == 2:
+        assert grad < 1e-12
+    else:
+        assert grad > 1e-6
+
+
 def test_fit_transform_shapes_and_history(roll):
     m = SHE("greedy_path", set_size=5, sets_per_batch=16, latent_dim=2, epochs=20, device="cpu").fit(roll)
     Z = m.transform(roll)
@@ -169,3 +184,22 @@ def test_geodesic_graph_types_follow_a_helix(graph):
     assert info["components"] == 1 and abs(float(G[0, -1]) - arc) / arc < 1e-2
     with pytest.raises(ValueError):
         geodesic_distances(X, 6, "radius")
+
+
+def test_sparse_sampling_order_and_large_population():
+    import torch
+    from she.sampling import sample_uniform_sparse
+
+    def draw(m, b, n):
+        return sample_uniform_sparse(m, b, n, torch.Generator().manual_seed(42), "cpu")
+
+    # All ordered pairs, including both orientations, should be equally likely.
+    pairs = draw(3, 12000, 2)
+    assert torch.equal(pairs, draw(3, 12000, 2))
+    unique, counts = torch.unique(pairs, dim=0, return_counts=True)
+    assert len(unique) == 6 and (unique[:, 0] != unique[:, 1]).all()
+    assert (counts - 2000).abs().max() < 200
+    for m in (10, 10**10):
+        x = draw(m, 32, 10)
+        assert (x >= 0).all() and (x < m).all()
+        assert (x.sort(dim=1).values.diff(dim=1) > 0).all()
