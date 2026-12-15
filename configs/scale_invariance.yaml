@@ -1,0 +1,46 @@
+# Scale invariance. Features are NOT standardized here, so each method sees the
+# rescaled inputs directly:
+#   <dataset>          original units
+#   <dataset>@x0.01 / @x100   every feature multiplied by 0.01 / 100 (global rescaling)
+#   <dataset>@aniso0 / @aniso1  each feature multiplied by 10^u, u ~ U(-2, 2) (per-feature rescaling)
+# Compare each variant's embeddings with the original's (Procrustes disparity, from the saved
+# embeddings) and downstream scores. Note: the shared MLP encoder starts with Linear -> LayerNorm,
+# which itself removes a global input scale (up to the first layer's bias), so the untrained encoder
+# separates architectural invariance from what the training objective adds.
+experiment: scale_invariance
+standardize: false
+save_embeddings: true
+datasets: [leukemia_golub, leukemia_golub@x0.01, leukemia_golub@x100, leukemia_golub@aniso0, leukemia_golub@aniso1,
+           arcene, arcene@x0.01, arcene@x100, arcene@aniso0, arcene@aniso1,
+           isolet, isolet@x0.01, isolet@x100, isolet@aniso0, isolet@aniso1]
+seeds: [0, 1, 2]
+seeds_large: [0]
+dims: [2, 8, 32]
+methods:
+  - name: pca
+  - name: random_projection
+  - name: untrained
+  - name: she
+    params: {set_size: 5, sets_per_batch: 16}
+    grid: {heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence]}
+  - name: she
+    params: {heuristic: log_volume, set_size: 3, sets_per_batch: 16}
+  - name: she
+    params: {heuristic: pairwise, set_size: 2, sets_per_batch: 16}
+  - name: pmds
+  - name: hpmds
+  - name: umap
+  - name: phate
+  - name: tsne
+  - name: trimap
+  - name: autoencoder
+  - name: vae
+  - name: ptsne
+  - name: topoae
+  - name: scarf
+  # The three benchmark methods added after the first run
+  - name: pmds                 # geodesic P-MDS (parametric Isomap)
+    params: {geo_graph: knn, geo_knn: 5}
+  - name: isomap
+    grid: {n_neighbors: [5, 10]}
+  - name: parametric_umap      # HPC only (TensorFlow)

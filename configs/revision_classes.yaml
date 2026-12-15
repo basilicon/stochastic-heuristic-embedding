@@ -1,0 +1,19 @@
+# Heuristic classes, confirmatory run on the real datasets: one representative
+# per class, frozen from development screens on inner folds. Identical
+# datasets, seeds, splits, dims, classifiers and selection to revision.yaml, so results pair with it.
+experiment: revision_classes
+datasets: [cns_pomeroy, leukemia_golub, lymphoma_alizadeh, GDS4516, GDS4278_mutated_vs_wt, gcm_ramaswamy,
+           arcene, madelon, gisette, isolet]
+seeds: [0, 1, 2]
+seeds_large: [0]
+dims: [2, 4, 8, 16, 32, 64, 96, 128]
+classifiers: [knn, svm, mlp, gbdt]
+nested: {enabled: true, folds: 3, methods: [she, umap, phate, tsne, trimap, topoae, scarf, ptsne, isomap]}
+methods:
+  # One representative per behavioral class not already in the benchmark (size is covered by the
+  # original heuristics). Same grid as the original heuristics; invalid (N, U) combinations are skipped.
+  - name: she
+    grid:
+      heuristic: [effective_rank, axis_alignment, log_angular_volume]
+      set_size: [3, 5, 8, 10]
+      sets_per_batch: [4, 8, 16, 32, 64]

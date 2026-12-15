@@ -1,0 +1,39 @@
+# Architecture capacity and training budget.
+# Width H and depth L of the shared encoder for SHE and the neural baselines; then the training
+# budget: SHE's subsampling fraction and epochs, and the baselines' epochs.
+experiment: capacity
+datasets: [leukemia_golub, GDS4278_mutated_vs_wt, isolet]
+seeds: [0, 1, 2]
+seeds_large: [0, 1, 2]
+dims: [2, 8, 32, 128]
+methods:
+  # Capacity: H x L
+  - name: she
+    params: {heuristic: greedy_path, set_size: 5, sets_per_batch: 16}
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  - name: she
+    params: {heuristic: mst_length, set_size: 5, sets_per_batch: 16}
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  - name: autoencoder
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  - name: topoae
+    params: {lam: 1.0}
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  - name: scarf
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  - name: pmds
+    grid: {hidden_dim: [64, 128, 256, 512], num_layers: [1, 2]}
+  # Budget: points seen during training
+  - name: she
+    params: {heuristic: greedy_path, set_size: 5, sets_per_batch: 16}
+    grid: {subsampling: [0.25, 0.5, 1.0], epochs: [50, 200]}     # the default is 800 epochs
+  - name: she
+    params: {heuristic: greedy_path, set_size: 5, sets_per_batch: 16}
+    grid: {subsampling: [0.5, 1.0]}
+  - name: autoencoder
+    grid: {epochs: [50, 200]}
+  - name: topoae
+    params: {lam: 1.0}
+    grid: {epochs: [50, 200]}
+  - name: scarf
+    grid: {epochs: [50, 200]}

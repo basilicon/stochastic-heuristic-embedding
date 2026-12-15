@@ -1,0 +1,53 @@
+# Main benchmark for the revision: all ten datasets, all methods, tuning grids for every tunable
+# method, and nested selection (3 inner folds of each outer training half). Set nested.enabled to
+# false to drop the inner jobs if compute or time runs short (leave-one-dataset-out and median
+# selection only need the outer jobs).
+experiment: revision
+datasets: [cns_pomeroy, leukemia_golub, lymphoma_alizadeh, GDS4516, GDS4278_mutated_vs_wt, gcm_ramaswamy,
+           arcene, madelon, gisette, isolet]
+seeds: [0, 1, 2]
+seeds_large: [0]
+dims: [2, 4, 8, 16, 32, 64, 96, 128]
+classifiers: [knn, svm, mlp, gbdt]
+nested: {enabled: true, folds: 3, methods: [she, umap, phate, tsne, trimap, topoae, scarf, ptsne, isomap]}
+methods:
+  # Controls and classic baselines
+  - name: raw
+  - name: pca
+  - name: random_projection
+  - name: untrained
+  # SHE
+  - name: she
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence, log_volume]
+      set_size: [3, 5, 8, 10]
+      sets_per_batch: [4, 8, 16, 32, 64]
+  - name: she
+    params: {heuristic: pairwise, set_size: 2}
+    grid: {sets_per_batch: [4, 8, 16, 32, 64]}
+  # Manifold learning (official packages)
+  - name: umap
+    grid: {n_neighbors: [5, 15, 30], min_dist: [0.1, 0.5]}
+  - name: parametric_umap      # HPC only (TensorFlow)
+  - name: phate
+    grid: {knn: [5, 10], decay: [20, 40]}
+  - name: tsne
+    grid: {perplexity: [5, 15, 30]}
+  - name: trimap
+    grid: {n_inliers: [6, 12]}
+  # Neural baselines (same MLP encoder as SHE)
+  - name: autoencoder
+  - name: vae
+  - name: ptsne
+    grid: {perplexity: [10, 30]}
+  - name: topoae
+    grid: {lam: [0.01, 0.1, 1.0, 3.0]}
+  - name: scarf
+    grid: {corruption_rate: [0.3, 0.6], temperature: [0.1, 1.0]}
+  - name: pmds
+  - name: hpmds
+  # Geodesic baselines
+  - name: isomap
+    grid: {n_neighbors: [5, 10]}
+  - name: pmds                 # geodesic P-MDS (parametric Isomap)
+    params: {geo_graph: knn, geo_knn: 5}

@@ -1,0 +1,55 @@
+# Synthetic manifolds with known geometry: does each method preserve intrinsic structure?
+# Ground-truth measures per job: latent recovery R^2, trustworthiness/continuity against the clean
+# manifold, Spearman correlation with exact geodesics (swiss roll, S-curve, sphere, torus, rings).
+# Settings are chosen by leave-one-dataset-out and median selection (no nested folds).
+experiment: synthetic
+datasets:
+  - syn_swiss_roll_n2000_eta0.02_pad0
+  - syn_swiss_roll_n2000_eta0.02_rot100      # same roll, randomly rotated into 100 dimensions (high-D regime)
+  - syn_swiss_roll_hole_n2000_eta0.02_pad0   # non-convex domain, one loop
+  - syn_s_curve_n2000_eta0.02_pad0
+  - syn_sphere_n2000_eta0.02_pad0
+  - syn_flat_torus_n2000_eta0.02_pad0
+  - syn_rings_n2000_eta0.02_pad0
+  - syn_hyper_d4_D12_n2000_eta0.02_pad0
+  - syn_hyper_d8_D50_n2000_eta0.02_pad0
+seeds: [0, 1, 2]
+seeds_large: [0, 1, 2]
+dims: [2, 4, 8]
+classifiers: [knn, svm]       # labels are quartiles of the first intrinsic coordinate
+methods:
+  - name: pca
+  - name: random_projection
+  - name: untrained
+  - name: she
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence, log_volume]
+      set_size: [3, 5, 8, 10]
+      sets_per_batch: [4, 8, 16, 32, 64]
+  - name: she
+    params: {heuristic: pairwise, set_size: 2}
+    grid: {sets_per_batch: [4, 8, 16, 32, 64]}
+  - name: umap
+    grid: {n_neighbors: [5, 15, 30], min_dist: [0.1, 0.5]}
+  - name: parametric_umap
+  - name: phate
+    grid: {knn: [5, 10], decay: [20, 40]}
+  - name: tsne
+    grid: {perplexity: [5, 15, 30]}
+  - name: trimap
+    grid: {n_inliers: [6, 12]}
+  - name: autoencoder
+  - name: vae
+  - name: ptsne
+    grid: {perplexity: [10, 30]}
+  - name: topoae
+    grid: {lam: [0.01, 0.1, 1.0, 3.0]}
+  - name: scarf
+    grid: {corruption_rate: [0.3, 0.6], temperature: [0.1, 1.0]}
+  - name: pmds
+  - name: hpmds
+  # Geodesic baselines
+  - name: isomap
+    grid: {n_neighbors: [5, 10]}
+  - name: pmds                 # geodesic P-MDS (parametric Isomap)
+    params: {geo_graph: knn, geo_knn: 5}

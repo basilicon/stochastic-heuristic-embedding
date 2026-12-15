@@ -1,0 +1,23 @@
+# Local smoke test (one GPU, ~30-60 min): does sampling sets along the kNN graph (local SHE)
+# change what SHE learns, compared with uniform sets and the controls? Not a paper experiment.
+experiment: local_smoke
+datasets: [syn_swiss_roll_n2000_eta0.02_pad0, syn_swiss_roll_n2000_eta0.02_pad100, cns_pomeroy, leukemia_golub, isolet]
+seeds: [0, 1]
+seeds_large: [0]
+dims: [2, 8]
+classifiers: [knn, svm]
+save_embeddings_dims: []
+methods:
+  - name: untrained
+  - name: random_projection
+  - name: pca
+  - name: umap
+  - name: she
+    params: {sets_per_batch: 16}
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence]
+      set_size: [5, 10]
+      sampling: [uniform, knn_walk, knn_tree]
+  - name: she
+    params: {heuristic: pairwise, set_size: 2, sets_per_batch: 16}
+    grid: {sampling: [uniform, knn_walk]}

@@ -1,0 +1,26 @@
+# Heuristic classes, confirmatory run on the synthetic manifolds: one representative
+# per class, frozen from development screens on inner folds. Identical
+# datasets, seeds, splits, dims, classifiers and selection to synthetic.yaml, so results pair with it.
+experiment: synthetic_classes
+datasets:
+  - syn_swiss_roll_n2000_eta0.02_pad0
+  - syn_swiss_roll_n2000_eta0.02_rot100      # same roll, randomly rotated into 100 dimensions (high-D regime)
+  - syn_swiss_roll_hole_n2000_eta0.02_pad0   # non-convex domain, one loop
+  - syn_s_curve_n2000_eta0.02_pad0
+  - syn_sphere_n2000_eta0.02_pad0
+  - syn_flat_torus_n2000_eta0.02_pad0
+  - syn_rings_n2000_eta0.02_pad0
+  - syn_hyper_d4_D12_n2000_eta0.02_pad0
+  - syn_hyper_d8_D50_n2000_eta0.02_pad0
+seeds: [0, 1, 2]
+seeds_large: [0, 1, 2]
+dims: [2, 4, 8]
+classifiers: [knn, svm]       # labels are quartiles of the first intrinsic coordinate
+methods:
+  # One representative per behavioral class not already in the benchmark (size is covered by the
+  # original heuristics). Same grid as the original heuristics; invalid (N, U) combinations are skipped.
+  - name: she
+    grid:
+      heuristic: [effective_rank, axis_alignment, log_angular_volume]
+      set_size: [3, 5, 8, 10]
+      sets_per_batch: [4, 8, 16, 32, 64]

@@ -1,0 +1,31 @@
+# Set sampling ablation: random subsets of the whole dataset are mostly far apart, so the heuristics
+# describe global geometry. SHE with sets drawn uniformly (the method) vs grown along the training
+# kNN graph as a random walk or a random tree (local SHE), for two neighborhood sizes. A
+# smoke test (configs/local_smoke.yaml) found local sets no better on average; this is the full check.
+experiment: ablation_sampling
+datasets: [leukemia_golub, lymphoma_alizadeh, GDS4516, gcm_ramaswamy, madelon, isolet,
+           syn_swiss_roll_n2000_eta0.02_pad0, syn_s_curve_n2000_eta0.02_pad0, syn_sphere_n2000_eta0.02_pad0,
+           syn_hyper_d4_D12_n2000_eta0.02_pad0]
+seeds: [0, 1, 2]
+seeds_large: [0, 1, 2]
+dims: [2, 8, 32]
+methods:
+  - name: untrained
+  - name: pca
+  - name: she
+    params: {sets_per_batch: 16, sampling: uniform}
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence, log_volume]
+      set_size: [3, 5, 10]
+  - name: she
+    params: {sets_per_batch: 16}
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence, log_volume]
+      set_size: [3, 5, 10]
+      sampling: [knn_walk, knn_tree]
+      knn: [10, 30]
+  - name: she
+    params: {heuristic: pairwise, set_size: 2, sets_per_batch: 16}
+    grid: {sampling: [uniform, knn_walk]}
+  - name: she
+    params: {heuristic: pairwise, set_size: 2, sets_per_batch: 16, sampling: knn_walk, knn: 30}

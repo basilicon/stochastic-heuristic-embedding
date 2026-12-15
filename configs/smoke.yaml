@@ -1,0 +1,27 @@
+# Fast end-to-end check of the pipeline (a few minutes on a laptop). Not for the paper.
+experiment: smoke
+datasets: [leukemia_golub]
+seeds: [0]
+dims: [2, 8]
+classifiers: [knn, svm]
+nested: {enabled: true, folds: 3, methods: [she]}
+methods:
+  - name: raw
+  - name: pca
+  - name: random_projection
+  - name: untrained
+  - name: she
+    params: {epochs: 20}
+    grid: {heuristic: [greedy_path, log_volume], set_size: [3], sets_per_batch: [8]}
+  - name: she
+    params: {epochs: 20, heuristic: pairwise, set_size: 2, sets_per_batch: 8}
+  - name: umap
+  - name: trimap
+  - name: tsne
+  - name: phate
+  - name: topoae
+    params: {epochs: 5}
+  - name: scarf
+    params: {epochs: 5}
+  - name: hpmds
+    params: {epochs: 5}

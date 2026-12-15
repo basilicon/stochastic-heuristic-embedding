@@ -1,0 +1,35 @@
+# Pilot: does SHE beat an untrained encoder of the same architecture and a
+# random projection? Three datasets of different kinds; the full SHE grid; no nested selection.
+experiment: pilot_controls
+datasets: [cns_pomeroy, GDS4516, isolet]
+seeds: [0, 1, 2]
+seeds_large: [0]
+methods:
+  - name: raw
+  - name: pca
+  - name: random_projection
+  - name: untrained
+  - name: pmds              # Euclidean pairwise-distance matching: what standardization adds over it
+  - name: she
+    grid:
+      heuristic: [greedy_path, mst_length, distance_to_centroid, cosine_coherence, log_volume]
+      set_size: [3, 5, 8, 10]
+      sets_per_batch: [4, 8, 16, 32, 64]
+  - name: she
+    params: {heuristic: pairwise, set_size: 2}
+    grid: {sets_per_batch: [4, 8, 16, 32, 64]}
+  # Training budget and learning-rate schedule (decides the defaults for the main runs): SHE and two
+  # neural baselines at 200 vs 800 epochs, constant vs cosine-annealed learning rate.
+  - name: she
+    params: {heuristic: greedy_path, set_size: 5, sets_per_batch: 16}
+    grid: {epochs: [200, 800], lr_schedule: [constant, cosine]}
+  - name: she
+    params: {heuristic: mst_length, set_size: 5, sets_per_batch: 16}
+    grid: {epochs: [200, 800], lr_schedule: [constant, cosine]}
+  - name: she
+    params: {heuristic: pairwise, set_size: 2, sets_per_batch: 16}
+    grid: {epochs: [200, 800], lr_schedule: [constant, cosine]}
+  - name: autoencoder
+    grid: {epochs: [200, 800], lr_schedule: [constant, cosine]}
+  - name: pmds
+    grid: {epochs: [200, 800], lr_schedule: [constant, cosine]}

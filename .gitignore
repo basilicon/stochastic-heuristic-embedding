@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+# Data and results stay outside the repository (SHE_DATA_ROOT, SHE_RESULTS_ROOT)
+results_bench/
+data/
+*.csv
+latex/
